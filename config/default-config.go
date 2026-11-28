@@ -39,11 +39,21 @@ ShardLayers = 6
 MaximumUploadSize = "10 MB" # accepts units such as: MB, g, tB, peta, kilobytes, gigabyte
 
 # SHA-256 sums (hex) of files that must be refused, whatever their filename.
-# Uploads of these files that are already stored are removed by the next expiry pass.
+# The blocklist is kept in the blocked_hashes table of the database: the hashes
+# listed here are copied into it at startup, and removing one from this list
+# does not unblock it.
 BlockedHashes = []
 # BlockedHashes = [
 # 	"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
 # ]
+
+# Blocks a file by itself once it has been uploaded from DistinctIPs different
+# IPs (IPv6: /64 networks) within Window, with no more than 1.2 uploads per IP,
+# as botnets spreading spam do. Copies already stored are removed.
+# DistinctIPs = 0 disables it.
+[AutoBlock]
+DistinctIPs = 0
+Window = "24h"
 
 [Database]
 Type = "sqlite3" # sqlite3 | mysql

@@ -45,7 +45,7 @@ type ShardedFileStore struct {
 	ExpireIdentifiedTime time.Duration // How long before an upload expires with valid account (seconds)
 	Categories           map[string]config.CategoryConfig
 	PreFinishCommands    []config.PreFinishCommand
-	blockedHashes        map[string]struct{} // hex sha256 of files that are refused
+	spread               *spreadTracker // nil unless files are blocked automatically
 	DBConn               *db.DatabaseConnection
 	log                  *zerolog.Logger
 }
@@ -394,11 +394,11 @@ func (upload *fileUpload) FinishUpload(ctx context.Context) error {
 		return err
 	}
 
-	if upload.store.isBlockedHash(hash) {
-		// the uploader IP is kept out of the metadata, it only lives in the db
-		var remoteIP sql.NullString
-		upload.store.DBConn.DB.QueryRow(`SELECT uploader_ip FROM uploads WHERE id = ?`, upload.info.ID).Scan(&remoteIP)
+	// the uploader IP is kept out of the metadata, it only lives in the db
+	var remoteIP sql.NullString
+	upload.store.DBConn.DB.QueryRow(`SELECT uploader_ip FROM uploads WHERE id = ?`, upload.info.ID).Scan(&remoteIP)
 
+	if upload.store.refuseUpload(hash, upload.info.Size, remoteIP.String) {
 		upload.store.log.Warn().
 			Str("event", "blocked_hash").
 			Str("id", upload.info.ID).
@@ -481,57 +481,6 @@ func (upload *fileUpload) FinishUpload(ctx context.Context) error {
 }
 
 // ADDED FUNCTIONS
-
-// SetBlockedHashes sets the hex encoded sha256 sums of the files that are
-// refused on upload, and expires the uploads of those files that are already
-// stored so the expirer removes them on its next pass.
-//
-// An invalid entry is logged and skipped rather than failing, so a typo in the
-// config cannot take the server down on reload.
-func (store *ShardedFileStore) SetBlockedHashes(hexHashes []string) {
-	blocked := make(map[string]struct{}, len(hexHashes))
-	for _, hexHash := range hexHashes {
-		hexHash = strings.ToLower(strings.TrimSpace(hexHash))
-		hash, err := hex.DecodeString(hexHash)
-		if err != nil || len(hash) != sha256.Size {
-			store.log.Error().
-				Str("sha256sum", hexHash).
-				Msg("Ignoring invalid sha256 in BlockedHashes")
-			continue
-		}
-		blocked[hexHash] = struct{}{}
-	}
-	store.blockedHashes = blocked
-
-	now := time.Now().Unix()
-	for hexHash := range blocked {
-		hash, _ := hex.DecodeString(hexHash)
-		res, err := store.DBConn.DB.Exec(`
-			UPDATE uploads
-			SET expires_at = ?
-			WHERE sha256sum = ? AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?)
-		`, now, hash, now)
-		if err != nil {
-			store.log.Error().
-				Err(err).
-				Str("sha256sum", hexHash).
-				Msg("Failed to expire uploads of a blocked file")
-			continue
-		}
-		if count, _ := res.RowsAffected(); count > 0 {
-			store.log.Info().
-				Str("event", "blocked_hash_purge").
-				Str("sha256sum", hexHash).
-				Int64("uploads", count).
-				Msg("Expired existing uploads of a blocked file")
-		}
-	}
-}
-
-func (store *ShardedFileStore) isBlockedHash(hash []byte) bool {
-	_, blocked := store.blockedHashes[hex.EncodeToString(hash)]
-	return blocked
-}
 
 // taken from https://github.com/tus/tusd/blob/42bfe35457f8bfc79a0af40a9f51c8112903737e/internal/uid/uid.go
 func Uid() string {

@@ -53,6 +53,10 @@ type Config struct {
 		MaximumUploadSize datasize.ByteSize
 		BlockedHashes     []string // hex sha256 of files that are refused
 	}
+	AutoBlock struct {
+		DistinctIPs int // block a file uploaded from this many IPs, 0 disables
+		Window      duration
+	}
 	Database struct {
 		Type string
 		Path string

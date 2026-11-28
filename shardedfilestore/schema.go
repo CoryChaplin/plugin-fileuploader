@@ -135,6 +135,19 @@ func (store *ShardedFileStore) initDB() {
 					dropIndex("idx_uploads_created_at"),
 				},
 			},
+			{
+				Id: "9",
+				Up: []string{
+					// blocked = 0 marks a file that must not be blocked automatically
+					`
+					CREATE TABLE blocked_hashes(
+						sha256sum VARBINARY(32) NOT NULL PRIMARY KEY,
+						created_at INTEGER(8) NOT NULL,
+						blocked INTEGER(1) DEFAULT 1 NOT NULL,
+						source VARCHAR(16) NOT NULL
+					);`,
+				},
+			},
 		},
 	}
 

@@ -74,7 +74,8 @@ func (serv *UploadServer) Run(replaceableHandler *ReplaceableHandler) error {
 		serv.log,
 	)
 
-	serv.store.SetBlockedHashes(serv.cfg.Storage.BlockedHashes)
+	serv.store.ImportBlockedHashes(serv.cfg.Storage.BlockedHashes)
+	serv.store.EnableAutoBlock(serv.cfg.AutoBlock.DistinctIPs, serv.cfg.AutoBlock.Window.Duration)
 
 	serv.expirer = expirer.New(
 		serv.store,
