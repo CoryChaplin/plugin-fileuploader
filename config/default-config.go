@@ -51,9 +51,12 @@ BlockedHashes = []
 # IPs (IPv6: /64 networks) within Window, with no more than 1.2 uploads per IP,
 # as botnets spreading spam do. Copies already stored are removed.
 # DistinctIPs = 0 disables it.
+# A file first uploaded more than MaxFileAge ago is never blocked this way: it
+# is a popular one rather than a new campaign. "0s" disables this exception.
 [AutoBlock]
 DistinctIPs = 0
 Window = "24h"
+MaxFileAge = "168h" # 7 days
 
 [Database]
 Type = "sqlite3" # sqlite3 | mysql

@@ -56,6 +56,7 @@ type Config struct {
 	AutoBlock struct {
 		DistinctIPs int // block a file uploaded from this many IPs, 0 disables
 		Window      duration
+		MaxFileAge  duration // never block a file first uploaded longer ago, 0 disables
 	}
 	Database struct {
 		Type string

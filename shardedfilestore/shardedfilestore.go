@@ -46,6 +46,7 @@ type ShardedFileStore struct {
 	Categories           map[string]config.CategoryConfig
 	PreFinishCommands    []config.PreFinishCommand
 	spread               *spreadTracker // nil unless files are blocked automatically
+	maxFileAge           time.Duration  // older files are never blocked automatically
 	DBConn               *db.DatabaseConnection
 	log                  *zerolog.Logger
 }

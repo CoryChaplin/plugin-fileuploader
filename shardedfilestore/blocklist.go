@@ -18,6 +18,7 @@ import (
 const (
 	blockSourceAuto   = "auto"
 	blockSourceConfig = "config"
+	blockSourceOld    = "old" // allowed: too long around to be a new campaign
 )
 
 // maxTrackedUploads bounds the memory used to count the spread of files. The
@@ -117,10 +118,36 @@ func (store *ShardedFileStore) ImportBlockedHashes(hexHashes []string) {
 	}
 }
 
+// allowHash records a hash that is not in the table yet as never to be blocked
+// automatically.
+func (store *ShardedFileStore) allowHash(hash []byte, source string) error {
+	_, err := store.DBConn.DB.Exec(
+		`INSERT INTO blocked_hashes(sha256sum, created_at, blocked, source) VALUES (?, ?, 0, ?)`,
+		hash, time.Now().Unix(), source,
+	)
+	return err
+}
+
+// uploadedBefore reports whether the file was already uploaded before t. It
+// stops at the first such upload, so it stays cheap for files sent thousands
+// of times.
+func (store *ShardedFileStore) uploadedBefore(hash []byte, t time.Time) (bool, error) {
+	var found int
+	err := store.DBConn.DB.QueryRow(
+		`SELECT 1 FROM uploads WHERE sha256sum = ? AND created_at < ? LIMIT 1`,
+		hash, t.Unix(),
+	).Scan(&found)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // EnableAutoBlock blocks a file once it has been uploaded from distinctIPs
-// different IPs within window, with hardly any IP sending it twice. It must be
+// different IPs within window, with hardly any IP sending it twice. Files first
+// uploaded more than maxFileAge ago are spared (0 spares none). It must be
 // called before the store is copied by UseIn.
-func (store *ShardedFileStore) EnableAutoBlock(distinctIPs int, window time.Duration) {
+func (store *ShardedFileStore) EnableAutoBlock(distinctIPs int, window, maxFileAge time.Duration) {
 	if distinctIPs <= 0 || window <= 0 {
 		return
 	}
@@ -131,6 +158,7 @@ func (store *ShardedFileStore) EnableAutoBlock(distinctIPs int, window time.Dura
 		return
 	}
 
+	store.maxFileAge = maxFileAge
 	store.spread = newSpreadTracker(distinctIPs, window, maxTrackedUploads)
 	if err := store.loadRecentUploads(window); err != nil {
 		store.log.Error().
@@ -202,6 +230,35 @@ func (store *ShardedFileStore) refuseUpload(hash []byte, size int64, ip string) 
 	uploads, ips, spreading := store.spread.add(string(hash), ipKey(ip), time.Now())
 	if !spreading {
 		return false
+	}
+
+	// Spam campaigns use fresh images. A file that has been around for long and
+	// is suddenly sent by many people is a popular one.
+	if store.maxFileAge > 0 {
+		old, err := store.uploadedBefore(hash, time.Now().Add(-store.maxFileAge))
+		if err != nil {
+			store.log.Error().
+				Err(err).
+				Str("sha256sum", hex.EncodeToString(hash)).
+				Msg("Failed to check the age of a file, not blocking it")
+			return false
+		}
+		if old {
+			// recorded so that its next uploads are not checked again
+			if err := store.allowHash(hash, blockSourceOld); err != nil {
+				store.log.Error().
+					Err(err).
+					Str("sha256sum", hex.EncodeToString(hash)).
+					Msg("Failed to allow an old file")
+			}
+			store.log.Info().
+				Str("event", "auto_block_spared").
+				Str("sha256sum", hex.EncodeToString(hash)).
+				Int("uploads", uploads).
+				Int("distinctIPs", ips).
+				Msg("Not blocking a widely shared old file")
+			return false
+		}
 	}
 
 	if err := store.addBlockedHash(hash, blockSourceAuto); err != nil {
